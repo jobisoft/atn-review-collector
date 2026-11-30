@@ -17,6 +17,8 @@ const ORIGIN = "https://addons.thunderbird.net";
 const QUEUES = { new: "/en-US/reviewers/queue/new", updates: "/en-US/reviewers/queue/updates" };
 // How the submission date is made; items with an older rule are looked at again (raise it when the rule changes).
 const DATE_RULE = 3;
+// Which files are collected; finished items made under an older rule get one full pass again (raise it when more files are wanted).
+const FILES_RULE = 2;
 const REFRESH_MINUTES = 120;
 const WORK_MINUTES = 15; // retries what failed, and carries on after a restart
 const REQUEST_DELAY_MS = 5000; // between two requests, the site is not ours
@@ -197,6 +199,10 @@ async function saveFile(slug, role, ref, name, blob) {
   await db.put("files", { id: `${slug}|${role}`, slug, role, ref, name, size: blob.size, crc, blob, savedAt: Date.now() });
 }
 
+const LANG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i; // a language goes into a request path
+/** The languages of the listing pages that are taken: all the add-on has texts in, and en-us, the page the site falls back to. */
+const listingLangs = (item) => [...new Set(["en-us", ...(item.rawLangs || []).filter((l) => LANG.test(l))])];
+
 /** What the review page says, as a list of what is wanted: { role, ref, fetch(): { name, blob } }. */
 async function wanted(item, review, files) {
   const list = [];
@@ -253,8 +259,7 @@ async function wanted(item, review, files) {
     item.rawLangs = parseLanguages(await text(`/en-US/developers/addon/${slug}/edit`)); // as the edit page has them, for info.json
     await db.put("items", item);
   }
-  const langs = item.rawLangs.includes("en-us") ? item.rawLangs : ["en-us", ...item.rawLangs]; // the en-us page is always taken, it is the one the site falls back to
-  for (const lang of langs.filter((l) => /^en(-[a-z0-9]+)?$/i.test(l))) { // English only (en-us, en-gb, ...)
+  for (const lang of listingLangs(item)) {
     list.push({ role: `listing-${lang}`, ref: `${pending.version}|content2`, version: pending.version, fetch: async () => { // "content": only the part of the add-on is kept, not the whole page
       const res = await request(`/${lang}/thunderbird/addon/${slug}/`);
       return { name: `${lang}.html`, blob: new Blob([listingContent(await (await body(res)).text())], { type: "text/html" }) };
@@ -281,7 +286,7 @@ async function processItem(slug) {
   const stored = new Map((await db.filesOf(slug)).map((f) => [f.role, f]));
   // A finished add-on is only looked at again for its source archive: the XPIs of a version cannot change (a new version is a new entry
   // of the queue), but a source archive can be uploaded afterwards. So the newest page of the review is read and the archive compared.
-  const light = item.state === "done" && item.recheck && item.exact === DATE_RULE;
+  const light = item.state === "done" && item.recheck && item.exact === DATE_RULE && item.filesRule === FILES_RULE;
   if (!light) {
     item = { ...item, state: "downloading", error: "", done: 0, total: 0 };
     await db.put("items", item);
@@ -358,6 +363,9 @@ async function processItem(slug) {
     }
     item.state = failed ? "error" : "done";
     item.error = failed;
+    if (!failed) {
+      item.filesRule = FILES_RULE;
+    }
     item.none = none;
     item.failedRoles = failedRoles;
   } catch (e) {
@@ -428,7 +436,7 @@ async function buildInfo(item, files) {
   }
   // per file (onSite: true, false, or undefined if not known): saved, none (seen on the site: nothing there), failed (it has, but the download failed), pending (not tried yet)
   const state = (role, onSite) => files.some((f) => f.role === role) ? "saved" : onSite === false || (item.none && item.none[role]) ? "none" : item.failedRoles && item.failedRoles.includes(role) ? "failed" : "pending";
-  const langs = [...new Set(["en-us", ...(item.rawLangs || []).filter((l) => /^en(-[a-z0-9]+)?$/i.test(l))])];
+  const langs = listingLangs(item);
   const fileStates = item.state === "own" ? null : {
     icon: state("icon", item.hasIcon), // undefined for items stored before this was recorded: "pending", never a guessed "none"
     privacyPolicy: state("privacy", item.info ? item.info.privacyPolicy : undefined),
@@ -466,12 +474,12 @@ async function downloadGroup(days) {
     const dir = safe(decodeURIComponent(item.slug));
     const files = await db.filesOf(item.slug);
     for (const f of files) {
-      // the waiting version and the privacy policy directly in the folder of the add-on, the others in a folder of their own
-      const folder = f.role.startsWith("approved-") ? "last-approved" : f.role.startsWith("listing-") || f.role === "icon" ? "listings" : "";
+      // the waiting version directly in the folder of the add-on; the last approved version, and the listing (with the privacy policy, the icon and the languages) in folders of their own
+      const folder = f.role.startsWith("approved-") ? "last-approved" : f.role.startsWith("listing-") ? "listing/locales" : f.role === "icon" || f.role === "privacy" ? "listing" : "";
       entries.push({ name: `${dir}/${folder ? `${folder}/` : ""}${safe(f.name)}`, blob: f.blob, crc: f.crc });
     }
     const info = new Blob([JSON.stringify(await buildInfo(item, files), null, 2) + "\n"], { type: "application/json" });
-    entries.push({ name: `${dir}/info.json`, blob: info, crc: crc32(new Uint8Array(await info.arrayBuffer())) });
+    entries.push({ name: `${dir}/listing/info.json`, blob: info, crc: crc32(new Uint8Array(await info.arrayBuffer())) });
   }
   if (!entries.length) {
     throw new Error("nothing downloaded yet in this group");

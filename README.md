@@ -6,16 +6,17 @@ Collects what a review needs of the add-ons in one review queue of addons.thunde
 
 ```
 <slug>/
-    info.json                      see below
     <pending>.xpi                  the version that waits
     <pending source archive>       only if it has one
-    privacy-policy.html            only if the add-on has a privacy policy
     last-approved/
         <approved>.xpi             the last approved version, if there is one
         <approved source archive>  only if it has one
-    listings/
-        en-us.html, en-gb.html …   the listing pages, English only, only the part of the add-on (name, summary, previews, details, description), without navigation and version information
+    listing/
+        info.json                  see below
+        privacy-policy.html        only if the add-on has a privacy policy
         icon.png                   the icon of the add-on (large size), if it has one
+        locales/
+            en-us.html, de.html …  the listing pages, one per language the add-on has texts in (and en-us), only the part of the add-on (name, summary, previews, details, description), without navigation and version information
 ```
 
 ## info.json (formatVersion 1)
@@ -35,9 +36,9 @@ Collects what a review needs of the add-ons in one review queue of addons.thunde
 | `notCollected` | `null`, or the reason why nothing could be collected: the add-on belongs to the reviewer, the site does not allow the review. It is not tried again until a new version comes. |
 | `flags` | The icons of the queue row, for example `Sources provided`, `Needs Admin Code Review`. |
 | `requiresPayment` | `true` or `false` as the review page says, `null` if it does not say. |
-| `privacyPolicy` | `true` if the review page links a privacy policy (then `privacy-policy.html` is there, unless `complete` is `false`), `false` if it does not. |
-| `listingLanguages` | The languages the listing has texts in, as the developer edit page lists them (`en-us`, `de`, …). An English listing exists only if one of them starts with `en`. `listings/` always has `en-us.html` (the fallback of the site) and the other English ones. |
-| `files` | Per file that may be missing, why: `saved`, `none` (the site has nothing: no icon of its own, no privacy policy), written only when seen on the site, `failed` (the site has it, the download failed, it is tried again), `pending` (not tried yet, or not known yet). Keys: `icon` (`listings/icon.*`), `privacyPolicy` (`privacy-policy.html`), `listings` (one entry per English listing page, e.g. `en-us` for `listings/en-us.html`). `null` if nothing could be collected (`notCollected`). |
+| `privacyPolicy` | `true` if the review page links a privacy policy (then `listing/privacy-policy.html` is there, unless `complete` is `false`), `false` if it does not. |
+| `listingLanguages` | The languages the listing has texts in, as the developer edit page lists them (`en-us`, `de`, …). `listing/locales/` has one page per language, and always `en-us.html` (the fallback of the site). |
+| `files` | Per file that may be missing, why: `saved`, `none` (the site has nothing: no icon of its own, no privacy policy), written only when seen on the site, `failed` (the site has it, the download failed, it is tried again), `pending` (not tried yet, or not known yet). Keys: `icon` (`listing/icon.*`), `privacyPolicy` (`listing/privacy-policy.html`), `listings` (one entry per language, e.g. `en-us` for `listing/locales/en-us.html`). `null` if nothing could be collected (`notCollected`). |
 | `screenshotCount` | The number of screenshots of the listing (the images are not saved). |
 | `website` | The homepage of the add-on. |
 
