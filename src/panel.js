@@ -21,7 +21,8 @@
       #toggle { font: inherit; font-weight: 600; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--accent); color: var(--accent-fg); cursor: pointer; box-shadow: 0 2px 8px #0004; display: flex; gap: 6px; align-items: center; }
       #panel { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 90px); display: flex; flex-direction: column; overflow: hidden; padding: 12px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0005; }
       #main { display: flex; flex-direction: column; min-height: 0; }
-      #status { height: 1.5em; margin: 8px 0 4px; line-height: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* one line of a fixed height: nothing below it moves */
+      #status { display: flex; gap: 6px; align-items: flex-start; min-height: 4.5em; margin: 8px 0 4px; line-height: 1.5; overflow-wrap: anywhere; } /* room for three lines, so what is below does not move */
+      #status .state { margin-top: .3em; flex: none; }
       #groups { display: block; overflow-y: auto; min-height: 60px; max-height: min(50vh, 420px); }
       header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       h1 { font-size: 15px; margin: 0; }
@@ -50,7 +51,7 @@
       #toast { max-width: 340px; display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0004;
         opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity .2s, transform .2s, visibility 0s .2s; pointer-events: none; }
       #toast.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
-      #toastText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #toastText { overflow-wrap: anywhere; }
       footer { flex-shrink: 0; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
       select, input { font: inherit; }
       input[type=number] { width: 4em; }
@@ -141,7 +142,6 @@
     const doing = o.pausedUntil ? `Paused until ${new Date(o.pausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: the site asked to slow down` : o.refreshing || o.working ? o.current || (o.refreshing ? "Reading the review queue" : "Working…") : "";
     if (doing) {
       $("toastText").textContent = doing;
-      $("toastText").title = doing;
     }
     working = doing;
     showToast();
