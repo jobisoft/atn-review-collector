@@ -48,6 +48,8 @@
       .state.busy { display: inline-block; width: .9em; height: .9em; border: 2px solid #8884; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
       #toggle .state.busy { width: .9em; height: .9em; border-color: color-mix(in srgb, var(--accent-fg) 35%, transparent); border-top-color: var(--accent-fg); }
       @keyframes spin { to { transform: rotate(360deg); } }
+      #slot { display: grid; justify-items: end; } /* the fly-in and the panel share one place: whichever is shown starts at the same height */
+      #slot > * { grid-area: 1 / 1; }
       #toast { max-width: 340px; display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0004;
         opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity .2s, transform .2s, visibility 0s .2s; pointer-events: none; }
       #toast.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
@@ -61,6 +63,7 @@
     </style>
     <div class="root">
       <button id="toggle" title="ATN Review Collector"><span id="label">ATN Review Collector</span><span id="busy" class="state busy" hidden></span></button>
+      <div id="slot">
       <div id="toast" role="status"><span class="state busy"></span><span id="toastText"></span></div>
       <div id="panel" hidden>
         <section id="welcome" hidden>
@@ -84,7 +87,7 @@
           </footer>
         </section>
       </div>
-
+      </div>
     </div>`;
   // parsed as a document and taken over, so no string is assigned to innerHTML
   shadow.append(...[...new DOMParser().parseFromString(template, "text/html").querySelectorAll("head > style, body > *")].map((n) => document.importNode(n, true)));
