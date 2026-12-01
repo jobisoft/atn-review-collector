@@ -109,6 +109,14 @@ function fileNameOf(res, fallback) {
   return last || fallback;
 }
 
+/** Says what is being done now (the panel shows it below its button). */
+function doing(what) {
+  status.current = what;
+  changed();
+}
+const ROLE_LABEL = { "pending-xpi": "the XPI", "pending-sca": "the source code archive", "approved-xpi": "the last approved XPI", "approved-sca": "the last approved source code archive", privacy: "the privacy policy", icon: "the icon" };
+const roleLabel = (role) => ROLE_LABEL[role] || (role.startsWith("listing-") ? `the listing (${role.slice(8)})` : role);
+
 // ── change notices ─────────────────────────────────────────────────────────────
 
 let notifyTimer = null;
@@ -129,6 +137,7 @@ async function readQueue(path) {
   const seen = new Set();
   for (let page = 0; path && page < 20 && !seen.has(path); page++) {
     seen.add(path);
+    doing(`Reading the review queue${page ? ` (page ${page + 1})` : ""}`);
     const parsed = parseQueue(await text(path));
     if (!parsed.hasTable) {
       throw new Error("the page is not a review queue (logged out?)"); // never mistaken for an empty queue: everything would be deleted
@@ -187,6 +196,7 @@ async function refresh() {
     status.lastError = e instanceof RateLimited ? e.message : `Refresh failed: ${e.message}`;
   } finally {
     status.refreshing = false;
+    status.current = "";
     changed();
   }
   work();
@@ -256,6 +266,7 @@ async function wanted(item, review, files) {
     } });
   }
   if (!item.rawLangs) {
+    doing(`${item.name}: reading the list of languages`);
     item.rawLangs = parseLanguages(await text(`/en-US/developers/addon/${slug}/edit`)); // as the edit page has them, for info.json
     await db.put("items", item);
   }
@@ -294,6 +305,7 @@ async function processItem(slug) {
   }
   try {
     // the review page: the newest page of the history, and older ones only to find an approved version
+    doing(`${item.name}: ${light ? "checking for a new source code archive" : "reading the review page"}`);
     let review = parseReview(await text(`/en-US/reviewers/review/${slug}`));
     if (light) {
       const waiting = review.versions.find((v) => v.version === item.version);
@@ -309,6 +321,7 @@ async function processItem(slug) {
       changed();
     }
     for (let i = 1; i < MAX_HISTORY_PAGES && review.older && !review.versions.some((v) => /^Approved/i.test(v.status)); i++) {
+      doing(`${item.name}: reading older review history`);
       const more = parseReview(await text(review.older));
       review = { ...more, versions: [...more.versions, ...review.versions], screenshots: review.screenshots, iconSrc: review.iconSrc, requiresPayment: review.requiresPayment, website: review.website, hasPrivacy: review.hasPrivacy };
     }
@@ -335,7 +348,7 @@ async function processItem(slug) {
         continue;
       }
       try {
-        status.current = `${item.name}: ${w.role}`;
+        doing(`${item.name}: downloading ${roleLabel(w.role)} (${item.done + 1} of ${list.length})`);
         const got = await w.fetch();
         if (got) {
           await saveFile(slug, w.role, w.ref, got.name, got.blob);

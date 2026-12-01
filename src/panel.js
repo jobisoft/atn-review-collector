@@ -16,7 +16,7 @@
       :host { all: initial; }
       * { box-sizing: border-box; }
       .root { --bg: #fff; --fg: #1c1b22; --muted: #5b5b66; --line: #d7d7db; --panel: #f5f5f7; --accent: #2f5d9e; --accent-fg: #fff; --ok: #2e8b57; --bad: #c0392b;
-        position: fixed; right: 16px; bottom: 16px; z-index: 2147483000; font: 13px system-ui, sans-serif; color: var(--fg); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+        position: fixed; right: 16px; top: 16px; z-index: 2147483000; font: 13px system-ui, sans-serif; color: var(--fg); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
       @media (prefers-color-scheme: dark) { .root { --bg: #1c1b22; --fg: #f0f0f4; --muted: #a8a8b3; --line: #3b3a45; --panel: #2a2933; --accent: #6c9be0; --accent-fg: #101018; --ok: #5cc08a; --bad: #ee7a6c; } }
       #toggle { font: inherit; font-weight: 600; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--accent); color: var(--accent-fg); cursor: pointer; box-shadow: 0 2px 8px #0004; display: flex; gap: 6px; align-items: center; }
       #panel { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 80px); overflow: auto; padding: 12px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0005; }
@@ -44,6 +44,10 @@
       .state.busy { display: inline-block; width: .9em; height: .9em; border: 2px solid #8884; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
       #toggle .state.busy { width: .9em; height: .9em; border-color: color-mix(in srgb, var(--accent-fg) 35%, transparent); border-top-color: var(--accent-fg); }
       @keyframes spin { to { transform: rotate(360deg); } }
+      #toast { max-width: 340px; display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0004;
+        opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity .2s, transform .2s, visibility 0s .2s; pointer-events: none; }
+      #toast.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+      #toastText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       footer { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
       select, input { font: inherit; }
       input[type=number] { width: 4em; }
@@ -52,6 +56,8 @@
       [hidden] { display: none !important; }
     </style>
     <div class="root">
+      <button id="toggle" title="ATN Review Collector"><span id="label">ATN Review Collector</span><span id="busy" class="state busy" hidden></span></button>
+      <div id="toast" role="status"><span class="state busy"></span><span id="toastText"></span></div>
       <div id="panel" hidden>
         <section id="welcome" hidden>
           <h1>Welcome</h1>
@@ -74,7 +80,7 @@
           </footer>
         </section>
       </div>
-      <button id="toggle" title="ATN Review Collector"><span id="label">ATN Review Collector</span><span id="busy" class="state busy" hidden></span></button>
+
     </div>`;
   // parsed as a document and taken over, so no string is assigned to innerHTML
   shadow.append(...[...new DOMParser().parseFromString(template, "text/html").querySelectorAll("head > style, body > *")].map((n) => document.importNode(n, true)));
@@ -115,15 +121,27 @@
     return el;
   }
 
+  let working = ""; // what is being done now, "" if nothing
+  // the fly-in below the button says it while the panel is closed; with the panel open its status line says it
+  const showToast = () => $("toast").classList.toggle("show", !!working && !opened);
+
   function setOpen(value) {
     opened = value;
     $("panel").hidden = !opened;
+    showToast();
   }
 
   function render(o) {
     $("welcome").hidden = !!o.queue;
     $("main").hidden = !o.queue;
     $("busy").hidden = !(o.working || o.refreshing);
+    const doing = o.pausedUntil ? `Paused until ${new Date(o.pausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}: the site asked to slow down` : o.refreshing || o.working ? o.current || (o.refreshing ? "Reading the review queue" : "Working…") : "";
+    if (doing) {
+      $("toastText").textContent = doing;
+      $("toastText").title = doing;
+    }
+    working = doing;
+    showToast();
     $("label").textContent = o.queue ? `ATN Review Collector (${o.queue === "new" ? "new" : "update"} queue)` : "ATN Review Collector";
     if (!decided) {
       decided = true;
@@ -141,7 +159,7 @@
     } else if (o.refreshing) {
       parts.push("reading the queue…");
     } else if (o.working && o.current) {
-      parts.push(`downloading ${o.current}`);
+      parts.push(o.current);
     }
     $("status").textContent = parts.join(" · ");
     $("error").hidden = !o.error;
