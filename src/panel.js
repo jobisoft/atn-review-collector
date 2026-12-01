@@ -70,7 +70,7 @@
             <h1>ATN Review Collector</h1>
             <button id="refresh" title="Read the queues now">Refresh</button>
           </header>
-          <p id="status" class="muted"></p>
+          <p id="status" class="muted"><span id="statusBusy" class="state busy" hidden></span> <span id="statusText"></span></p>
           <p id="error" class="error" hidden></p>
           <main id="groups"></main>
           <footer>
@@ -156,12 +156,11 @@
     const parts = [o.lastRefresh ? `Queue read ${ago(o.now - o.lastRefresh)}` : "Queue not read yet"];
     if (o.pausedUntil) {
       parts.push(`paused until ${new Date(o.pausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} (the site asked to slow down)`);
-    } else if (o.refreshing) {
-      parts.push("reading the queue…");
-    } else if (o.working && o.current) {
-      parts.push(o.current);
+    } else if (o.refreshing || o.working) {
+      parts.push(o.current || (o.refreshing ? "Reading the review queue" : "Working…"));
     }
-    $("status").textContent = parts.join(" · ");
+    $("statusText").textContent = parts.join(" · ");
+    $("statusBusy").hidden = !(o.working || o.refreshing) || !!o.pausedUntil;
     $("error").hidden = !o.error;
     $("error").textContent = o.error;
     $("refresh").disabled = o.refreshing;
