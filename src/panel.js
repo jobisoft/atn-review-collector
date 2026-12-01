@@ -52,6 +52,7 @@
       #slot > * { grid-area: 1 / 1; }
       #toast { max-width: 340px; display: flex; gap: 8px; align-items: center; padding: 6px 12px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0004;
         opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity .2s, transform .2s, visibility 0s .2s; pointer-events: none; }
+      #toast.instant { transition: none; } /* gone at once when the panel takes its place */
       #toast.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
       #toastText { overflow-wrap: anywhere; }
       footer { flex-shrink: 0; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -130,12 +131,20 @@
 
   let working = ""; // what is being done now, "" if nothing
   // the fly-in below the button says it while the panel is closed; with the panel open its status line says it
-  const showToast = () => $("toast").classList.toggle("show", !!working && !opened);
+  function showToast() {
+    $("toast").classList.toggle("instant", opened); // no fade-out when the panel opens, it must not overlap it
+    $("toast").classList.toggle("show", !!working && !opened);
+  }
 
   function setOpen(value) {
     opened = value;
     $("panel").hidden = !opened;
     showToast();
+    try {
+      sessionStorage.setItem("atnCollectorOpen", opened ? "1" : "0"); // the page is reloaded after a refresh of the queue: the panel stays open then
+    } catch (e) {
+      // not available: the panel starts closed
+    }
   }
 
   function render(o) {
@@ -176,6 +185,7 @@
       groups.set(item.days, [...(groups.get(item.days) || []), item]);
     }
     const root = $("groups");
+    const scrolled = root.scrollTop;
     root.replaceChildren();
     for (const days of [...groups.keys()].sort((a, b) => b - a)) {
       const items = groups.get(days).sort((a, b) => a.submittedAt - b.submittedAt || a.name.localeCompare(b.name)); // the order of the queue page: oldest first
@@ -213,6 +223,7 @@
       box.append(head, list);
       root.append(box);
     }
+    root.scrollTop = scrolled; // a new rendering does not scroll the list back to the top
     if (!groups.size) {
       root.textContent = o.lastRefresh ? `No add-on sits ${o.minDays} or more days in the queue.` : "";
     }
@@ -267,6 +278,14 @@
     }
   });
   document.documentElement.append(host);
+  try {
+    if (sessionStorage.getItem("atnCollectorOpen") === "1") {
+      decided = true;
+      setOpen(true);
+    }
+  } catch (e) {
+    // not available
+  }
   load();
   setInterval(() => opened && load(), 30e3); // the "ago" text
 })();
