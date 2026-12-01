@@ -19,7 +19,10 @@
         position: fixed; right: 16px; top: 16px; z-index: 2147483000; font: 13px system-ui, sans-serif; color: var(--fg); display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
       @media (prefers-color-scheme: dark) { .root { --bg: #1c1b22; --fg: #f0f0f4; --muted: #a8a8b3; --line: #3b3a45; --panel: #2a2933; --accent: #6c9be0; --accent-fg: #101018; --ok: #5cc08a; --bad: #ee7a6c; } }
       #toggle { font: inherit; font-weight: 600; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 16px; background: var(--accent); color: var(--accent-fg); cursor: pointer; box-shadow: 0 2px 8px #0004; display: flex; gap: 6px; align-items: center; }
-      #panel { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 80px); overflow: auto; padding: 12px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0005; }
+      #panel { width: 440px; max-width: calc(100vw - 32px); max-height: calc(100vh - 90px); display: flex; flex-direction: column; overflow: hidden; padding: 12px 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px #0005; }
+      #main { display: flex; flex-direction: column; min-height: 0; }
+      #status { height: 1.5em; margin: 8px 0 4px; line-height: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* one line of a fixed height: nothing below it moves */
+      #groups { display: block; overflow-y: auto; min-height: 60px; max-height: min(50vh, 420px); }
       header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       h1 { font-size: 15px; margin: 0; }
       h2 { font-size: 13px; margin: 0; }
@@ -48,7 +51,7 @@
         opacity: 0; visibility: hidden; transform: translateY(-8px); transition: opacity .2s, transform .2s, visibility 0s .2s; pointer-events: none; }
       #toast.show { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
       #toastText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      footer { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+      footer { flex-shrink: 0; margin-top: 10px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
       select, input { font: inherit; }
       input[type=number] { width: 4em; }
       footer label { white-space: nowrap; }
