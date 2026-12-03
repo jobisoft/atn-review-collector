@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ATN Review Collector",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Collects the files a review needs (XPI, source archive, privacy policy, listing) of the add-ons in the review queues, and offers them as a zip per waiting time.",
   "author": "John Bieling",
   "browser_specific_settings": {
