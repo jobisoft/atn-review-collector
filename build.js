@@ -1,4 +1,6 @@
 // Builds dist/atn-review-collector_<version>.xpi: src/ as it is, the add-on for ATN.
+// And dist/atn-review-collector_dev.xpi: the same with the build time in the name of the add-on and a file name that never changes,
+// so it can be reloaded in about:debugging after every build (a changed time in the name shows that the new build is loaded).
 // The zip function is taken from the build of Quicktext.
 const fs = require("fs");
 const path = require("path");
@@ -46,7 +48,7 @@ function dosDateTime(when) {
  * @param {string|string[]} sources - Paths to zip
  * @param {string} destFile - Output zip file
  */
-function zip(sources, destFile) {
+function zip(sources, destFile, overrides = {}) {
   const files = [];
 
   // Ensure parent directory exists
@@ -78,7 +80,7 @@ function zip(sources, destFile) {
 
   for (const { full, rel, mtime } of files) {
     const stamp = dosDateTime(mtime);
-    const data = fs.readFileSync(full);
+    const data = overrides[rel] ?? fs.readFileSync(full);
     const compressed = zlib.deflateRawSync(data);
     const useDeflate = compressed.length < data.length;
     const fileData = useDeflate ? compressed : data;
@@ -144,3 +146,11 @@ const version = JSON.parse(fs.readFileSync("src/manifest.json", "utf8")).version
 const atnName = `atn-review-collector_${version.replace(/\./g, "_")}.xpi`;
 zip("src", `dist/${atnName}`);
 console.log(`dist/${atnName}`);
+
+const now = new Date();
+const pad = (n) => String(n).padStart(2, "0");
+const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+const manifest = JSON.parse(fs.readFileSync("src/manifest.json", "utf8"));
+manifest.name = `${manifest.name} (dev ${stamp})`;
+zip("src", "dist/atn-review-collector_dev.xpi", { "manifest.json": Buffer.from(JSON.stringify(manifest, null, 2) + "\n", "utf8") });
+console.log(`dist/atn-review-collector_dev.xpi ("${manifest.name}")`);
