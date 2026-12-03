@@ -54,7 +54,7 @@
     } catch (e) {
       return;
     }
-    const kind = /\/reviewers\/queue\/(new|updates)/.exec(location.pathname);
+    const kind = /\/reviewers\/queue\/(new|updates|auto_approved)/.exec(location.pathname);
     const bySlug = new Map(overview.items.map((i) => [i.slug, i]));
     if (!kind || kind[1] !== overview.queue) {
       document.querySelectorAll(".atn-state").forEach((el) => el.remove()); // the other queue is not collected
@@ -81,7 +81,9 @@
       }
       mark(el, item);
     }
-    arrange(rows);
+    if (overview.queue !== "auto_approved") {
+      arrange(rows); // the auto approved queue keeps the order of the page
+    }
   }
 
   // the rows in the order and with the waiting time of the panel groups (the age of the earliest submission nobody has reviewed), oldest first

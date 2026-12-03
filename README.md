@@ -1,6 +1,6 @@
 # ATN Review Collector
 
-Collects what a review needs of the add-ons in one review queue of addons.thunderbird.net (New or Updates, chosen in the panel) and offers it as a zip per number of days in the queue.
+Collects what a review needs of the add-ons in one review queue of addons.thunderbird.net (New, Updates or Auto approved, chosen in the panel) and offers it as a zip per number of days in the queue. The Auto approved queue has no waiting time: its add-ons are grouped by severity (the colour of the weight on the queue page: highest, high, medium, low) and the panel has a **Min. severity** (default `highest`) in place of **Min. days**. Zips are named `atn-review-<queue>-<time>-<days>-days.zip`, or `atn-review-auto_approved-<time>-<severity>.zip`.
 
 ## Zip layout
 
@@ -9,7 +9,7 @@ Collects what a review needs of the add-ons in one review queue of addons.thunde
     <pending>.xpi                  the version that waits
     <pending source archive>       only if it has one
     last-approved/
-        <approved>.xpi             the last approved version, if there is one
+        <approved>.xpi             the last approved version, if there is one (auto approved queue: the approved version before the one in the queue; the review page does not say which one a human confirmed)
         <approved source archive>  only if it has one
     listing/
         info.json                  see below
@@ -27,12 +27,13 @@ Collects what a review needs of the add-ons in one review queue of addons.thunde
 | `complete` | `true` if everything that exists was downloaded. `false`: a file is missing or failed, so a missing file must not be read as "does not exist". |
 | `slug`, `name` | The add-on. |
 | `type` | `Extension` or `Theme` (from the type column of the queue). |
-| `queue` | `new` or `updates`. |
+| `queue` | `new`, `updates` or `auto_approved`. |
 | `reviewUrl` | The review page of the add-on. |
 | `version` | The version that waits. |
 | `lastApprovedVersion` | The last approved version, `null` if there is none. |
 | `submitted` | When the version that waits was uploaded (UTC, to the minute, e.g. `2026-11-22T15:00:00.000Z`), from the history of the review page; resubmissions do not count, the earliest version after the last reviewer action does. If the page gives only a day, that day's midnight. |
-| `daysInQueue` | Whole 24 hours from `submitted` until the zip was made (rounded down, like the queue page). |
+| `daysInQueue` | Whole 24 hours from `submitted` until the zip was made (rounded down, like the queue page). `null` in the auto approved queue. |
+| `severity`, `weight`, `lastReview` | Auto approved queue only (`null` otherwise): the severity (`highest`, `high`, `medium`, `low`), the weight number and when the add-on was last reviewed, as the queue page says ("2 years, 2 months ago", `null` if never). In this queue `submitted` is the upload date of the version in the queue. |
 | `notCollected` | `null`, or the reason why nothing could be collected: the add-on belongs to the reviewer, the site does not allow the review. It is not tried again until a new version comes. |
 | `flags` | The icons of the queue row, for example `Sources provided`, `Needs Admin Code Review`. |
 | `requiresPayment` | `true` or `false` as the review page says, `null` if it does not say. |

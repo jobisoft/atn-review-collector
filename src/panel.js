@@ -71,7 +71,7 @@
           <h1>Welcome</h1>
           <p>This add-on collects what a review needs (the XPI, the source archive, the privacy policy and the listing in all languages) of the add-ons in one review queue, and offers it as a zip per waiting time.</p>
           <p><strong>Which queue do you work on?</strong> You can change it later at the bottom of this panel. Nothing that was collected is deleted when you switch, the other queue is only not read and not shown.</p>
-          <p class="choices"><button class="primary" data-queue="new">New add-ons</button> <button class="primary" data-queue="updates">Updates</button></p>
+          <p class="choices"><button class="primary" data-queue="new">New add-ons</button> <button class="primary" data-queue="updates">Updates</button> <button class="primary" data-queue="auto_approved">Auto approved</button></p>
         </section>
         <section id="main" hidden>
           <header>
@@ -82,8 +82,9 @@
           <p id="error" class="error" hidden></p>
           <main id="groups"></main>
           <footer>
-            <label>Queue: <select id="queue"><option value="new">New add-ons</option><option value="updates">Updates</option></select></label>
-            <label title="Add-ons that sit fewer days in the queue are not shown and not downloaded">Min. days: <input id="minDays" type="number" min="0" max="365" value="3"></label>
+            <label>Queue: <select id="queue"><option value="new">New add-ons</option><option value="updates">Updates</option><option value="auto_approved">Auto approved</option></select></label>
+            <label id="daysLabel" title="Add-ons that sit fewer days in the queue are not shown and not downloaded">Min. days: <input id="minDays" type="number" min="0" max="365" value="3"></label>
+            <label id="severityLabel" title="Add-ons with a lower severity (the colour of the weight in the queue) are not shown and not downloaded" hidden>Min. severity: <select id="minSeverity"><option value="highest">Highest</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
             <button id="wipe" class="link">Delete all collected data</button>
           </footer>
         </section>
@@ -102,7 +103,10 @@
     const min = Math.round(ms / 60e3);
     return min < 1 ? "just now" : min < 60 ? `${min} min ago` : `${Math.floor(min / 60)} h ${min % 60} min ago`;
   };
+  const SEVERITIES = ["highest", "high", "medium", "low"];
   const dayLabel = (d) => (d === 0 ? "Less than a day" : d === 1 ? "1 day" : `${d} days`);
+  const groupLabel = (g) => (SEVERITIES.includes(g) ? `${g[0].toUpperCase()}${g.slice(1)} severity` : dayLabel(g));
+  const QUEUE_LABEL = { new: "new queue", updates: "update queue", auto_approved: "auto approved queue" };
 
   function stateEl(item) {
     const el = document.createElement("span");
@@ -157,7 +161,7 @@
     }
     working = doing;
     showToast();
-    $("label").textContent = o.queue ? `ATN Review Collector (${o.queue === "new" ? "new" : "update"} queue)` : "ATN Review Collector";
+    $("label").textContent = o.queue ? `ATN Review Collector (${QUEUE_LABEL[o.queue]})` : "ATN Review Collector";
     if (!decided) {
       decided = true;
       if (!o.queue) {
@@ -181,27 +185,31 @@
     $("refresh").disabled = o.refreshing;
 
     const groups = new Map();
+    const risk = o.queue === "auto_approved";
+    $("daysLabel").hidden = risk;
+    $("severityLabel").hidden = !risk;
     for (const item of o.items.filter((i) => i.visible)) {
-      groups.set(item.days, [...(groups.get(item.days) || []), item]);
+      groups.set(item.group, [...(groups.get(item.group) || []), item]);
     }
     const root = $("groups");
     const scrolled = root.scrollTop;
     root.replaceChildren();
-    for (const days of [...groups.keys()].sort((a, b) => b - a)) {
-      const items = groups.get(days).sort((a, b) => a.submittedAt - b.submittedAt || a.name.localeCompare(b.name)); // the order of the queue page: oldest first
+    // days: the longest waiting first; severity: the most severe first
+    for (const group of [...groups.keys()].sort((a, b) => (risk ? SEVERITIES.indexOf(a) - SEVERITIES.indexOf(b) : b - a))) {
+      const items = groups.get(group).sort((a, b) => (risk ? (b.weight || 0) - (a.weight || 0) : a.submittedAt - b.submittedAt) || a.name.localeCompare(b.name)); // the order of the queue page: oldest (heaviest) first
       const ready = items.filter((i) => i.state === "done").length;
       const box = document.createElement("section");
       box.className = "group";
       const head = document.createElement("div");
       const title = document.createElement("h2");
-      title.textContent = `${dayLabel(days)} · ${items.length} add-on${items.length === 1 ? "" : "s"} (${ready} ready)`;
+      title.textContent = `${groupLabel(group)} · ${items.length} add-on${items.length === 1 ? "" : "s"} (${ready} ready)`;
       const button = document.createElement("button");
       button.className = "primary";
       button.textContent = "Download zip";
       button.disabled = !items.some((i) => i.done > 0 || i.state === "done");
       button.addEventListener("click", async () => {
         button.disabled = true;
-        const res = await send({ cmd: "download", days });
+        const res = await send({ cmd: "download", group });
         $("error").hidden = res.ok;
         $("error").textContent = res.ok ? "" : res.error;
         button.disabled = false;
@@ -216,7 +224,7 @@
         name.title = item.slug;
         const kind = document.createElement("span");
         kind.className = "kind";
-        kind.textContent = item.kind === "new" ? "new" : "update";
+        kind.textContent = item.kind === "auto_approved" ? String(item.weight ?? "") : item.kind === "new" ? "new" : "update";
         li.append(stateEl(item), name, kind);
         list.append(li);
       }
@@ -225,10 +233,13 @@
     }
     root.scrollTop = scrolled; // a new rendering does not scroll the list back to the top
     if (!groups.size) {
-      root.textContent = o.lastRefresh ? `No add-on sits ${o.minDays} or more days in the queue.` : "";
+      root.textContent = o.lastRefresh ? (risk ? `No add-on has the severity ${o.minSeverity} or higher.` : `No add-on sits ${o.minDays} or more days in the queue.`) : "";
     }
     if (shadow.activeElement !== $("minDays")) {
       $("minDays").value = o.minDays;
+    }
+    if (shadow.activeElement !== $("minSeverity")) {
+      $("minSeverity").value = o.minSeverity;
     }
   }
 
@@ -265,6 +276,10 @@
       await send({ cmd: "setMinDays", days });
       load();
     }
+  });
+  $("minSeverity").addEventListener("change", async () => {
+    await send({ cmd: "setMinSeverity", severity: $("minSeverity").value });
+    load();
   });
   $("wipe").addEventListener("click", async () => {
     if (confirm("Delete everything that was downloaded?")) {

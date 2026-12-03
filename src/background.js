@@ -11,10 +11,10 @@
 import { crc32, zip } from "./lib/zip.js";
 import * as db from "./lib/db.js";
 import { backoffMs, checkDownload, NotReviewable, RateLimited, retryAfterMs } from "./lib/net.js";
-import { listingContent, listingIcon, listingScreenshots, parseLanguages, parsePrivacy, parseQueue, parseReview, versionDate, versionTime } from "./lib/parse.js";
+import { listingContent, listingIcon, listingScreenshots, parseLanguages, parsePrivacy, parseQueue, parseReview, SEVERITIES, versionDate, versionTime } from "./lib/parse.js";
 
 const ORIGIN = "https://addons.thunderbird.net";
-const QUEUES = { new: "/en-US/reviewers/queue/new", updates: "/en-US/reviewers/queue/updates" };
+const QUEUES = { new: "/en-US/reviewers/queue/new", updates: "/en-US/reviewers/queue/updates", auto_approved: "/en-US/reviewers/queue/auto_approved" };
 // How the submission date is made; items with an older rule are looked at again (raise it when the rule changes).
 const DATE_RULE = 3;
 // Which files are collected; finished items made under an older rule get one full pass again (raise it when more files are wanted).
@@ -24,16 +24,21 @@ const WORK_MINUTES = 15; // retries what failed, and carries on after a restart
 const REQUEST_DELAY_MS = 5000; // between two requests, the site is not ours
 const MAX_HISTORY_PAGES = 5;
 
-/** The queue the add-on works on: "new" or "updates", null as long as the user has not chosen. The data of the other queue is kept, only not read, worked on or shown. */
+/** The queue the add-on works on: "new", "updates" or "auto_approved", null as long as the user has not chosen. The data of the other queue is kept, only not read, worked on or shown. */
 let queue = null;
 /** Add-ons that sit fewer days than this in the queue are neither shown nor downloaded (their data is kept). */
 let minDays = 3;
-const queueReady = browser.storage.local.get(["collectorQueue", "collectorMinDays", "collectorPausedUntil"]).then((v) => {
+/** In the auto approved queue the severity takes the place of the days: add-ons below this level (highest, high, medium, low) are neither shown nor downloaded. */
+let minSeverity = "highest";
+const queueReady = browser.storage.local.get(["collectorQueue", "collectorMinDays", "collectorMinSeverity", "collectorPausedUntil"]).then((v) => {
   if (Number.isFinite(v.collectorPausedUntil) && v.collectorPausedUntil > Date.now()) {
     status.pausedUntil = v.collectorPausedUntil; // a pause survives the unloading of this page
     browser.alarms.create("resume", { when: v.collectorPausedUntil });
   }
-  queue = v.collectorQueue === "new" || v.collectorQueue === "updates" ? v.collectorQueue : null;
+  queue = Object.hasOwn(QUEUES, v.collectorQueue) ? v.collectorQueue : null;
+  if (SEVERITIES.includes(v.collectorMinSeverity)) {
+    minSeverity = v.collectorMinSeverity;
+  }
   if (Number.isInteger(v.collectorMinDays) && v.collectorMinDays >= 0) {
     minDays = v.collectorMinDays;
   }
@@ -132,13 +137,13 @@ function changed() {
 
 // ── refresh of the queues ──────────────────────────────────────────────────────
 
-async function readQueue(path) {
+async function readQueue(path, kind) {
   const items = [];
   const seen = new Set();
   for (let page = 0; path && page < 20 && !seen.has(path); page++) {
     seen.add(path);
     doing(`Reading the review queue${page ? ` (page ${page + 1})` : ""}`);
-    const parsed = parseQueue(await text(path));
+    const parsed = parseQueue(await text(path), kind);
     if (!parsed.hasTable) {
       throw new Error("the page is not a review queue (logged out?)"); // never mistaken for an empty queue: everything would be deleted
     }
@@ -160,7 +165,7 @@ async function refresh() {
   try {
     const now = Date.now();
     const found = new Map();
-    for (const it of await readQueue(QUEUES[kind])) {
+    for (const it of await readQueue(QUEUES[kind], kind)) {
       found.set(it.slug, { ...it, kind });
     }
     for (const old of await db.getAll("items")) {
@@ -177,12 +182,12 @@ async function refresh() {
       if (old && old.version === it.version) {
         // the same version: it is checked again (a source archive may have been replaced), what is stored stays
         const stale = old.exact !== DATE_RULE; // the date was made by an older rule: a new guess from the queue until the review page is read again
-        await db.put("items", { ...old, name: it.name, kind, type: it.type, flags: it.flags, inQueue: true, recheck: true, ...(stale ? { submittedAt: estimate, exact: false } : {}) });
+        await db.put("items", { ...old, name: it.name, kind, type: it.type, flags: it.flags, severity: it.severity, weight: it.weight, lastReview: it.lastReview, inQueue: true, recheck: true, ...(stale ? { submittedAt: estimate, exact: false } : {}) });
       } else {
         if (old) {
           await db.deleteFilesOf(it.slug); // a new version of the same add-on: everything is new
         }
-        await db.put("items", { slug: it.slug, name: it.name, kind, type: it.type, version: it.version, flags: it.flags, inQueue: true, submittedAt: estimate, state: "pending", firstSeen: now });
+        await db.put("items", { slug: it.slug, name: it.name, kind, type: it.type, version: it.version, flags: it.flags, severity: it.severity, weight: it.weight, lastReview: it.lastReview, inQueue: true, submittedAt: estimate, state: "pending", firstSeen: now });
       }
     }
     await db.setMeta(`lastRefresh-${kind}`, now);
@@ -222,8 +227,9 @@ async function wanted(item, review, files) {
     throw new Error(`version ${item.version} is not on the review page`);
   }
   // resubmissions do not count: the wait starts with the earliest version after the last reviewer action
+  // (the auto approved queue has no waiting time: the date is the one of the version itself)
   let first = review.versions.indexOf(pending);
-  while (first > 0 && !review.versions[first - 1].handled && !/^Approved/i.test(review.versions[first - 1].status)) {
+  while (!byRisk(item) && first > 0 && !review.versions[first - 1].handled && !/^Approved/i.test(review.versions[first - 1].status)) {
     first--;
   }
   const date = (() => { const v = review.versions[first >= 0 ? first : 0]; return versionTime(v.submitted) ?? versionDate(v.date); })();
@@ -231,11 +237,17 @@ async function wanted(item, review, files) {
     item.submittedAt = date; // the date of the version on the review page does not move, the groups are made from it
     item.exact = DATE_RULE;
     await db.put("items", item);
+  } else if (byRisk(item)) {
+    item.exact = DATE_RULE;
+    await db.put("items", item);
   }
   if (!eligible(item)) {
-    return null; // not long enough in the queue, the files are not downloaded
+    return null; // not long enough in the queue (or not severe enough), the files are not downloaded
   }
-  const approved = [...review.versions].reverse().find((v) => /^Approved/i.test(v.status) && v !== pending);
+  // the last approved version: the newest other one; in the auto approved queue the pending version is approved itself, so the one before it
+  const approved = byRisk(item)
+    ? review.versions.slice(0, Math.max(review.versions.indexOf(pending), 0)).reverse().find((v) => /^Approved/i.test(v.status))
+    : [...review.versions].reverse().find((v) => /^Approved/i.test(v.status) && v !== pending);
   // what goes into info.json of the add-on folder of the zip
   item.hasIcon = !!review.iconSrc; // for the file states of info.json
   item.info = { requiresPayment: review.requiresPayment, privacyPolicy: review.hasPrivacy, screenshotCount: review.screenshots, website: review.website, lastApprovedVersion: approved ? approved.version : null };
@@ -320,7 +332,7 @@ async function processItem(slug) {
       await db.put("items", item);
       changed();
     }
-    for (let i = 1; i < MAX_HISTORY_PAGES && review.older && !review.versions.some((v) => /^Approved/i.test(v.status)); i++) {
+    for (let i = 1; i < MAX_HISTORY_PAGES && review.older && !review.versions.some((v) => /^Approved/i.test(v.status) && !(byRisk(item) && v.version === item.version)); i++) {
       doing(`${item.name}: reading older review history`);
       const more = parseReview(await text(review.older));
       review = { ...more, versions: [...more.versions, ...review.versions], screenshots: review.screenshots, iconSrc: review.iconSrc, requiresPayment: review.requiresPayment, website: review.website, hasPrivacy: review.hasPrivacy };
@@ -413,11 +425,11 @@ async function work() {
   status.working = true;
   try {
     for (;;) {
-      const todo = (await db.getAll("items")).filter((i) => i.inQueue && i.kind === queue && i.state !== "own" && eligible(i) && (i.state !== "done" || i.recheck) && !(i.state === "young" && !i.recheck && i.exact === DATE_RULE && Date.now() - (i.checkedAt || 0) < 30 * 60e3) && !(i.state === "error" && Date.now() - (i.checkedAt || 0) < (/^redirected/.test(i.error) ? REFRESH_MINUTES : 5) * 60e3));
+      const todo = (await db.getAll("items")).filter((i) => i.inQueue && i.kind === queue && i.state !== "own" && eligible(i) && (i.state !== "done" || i.recheck) && !(i.state === "error" && Date.now() - (i.checkedAt || 0) < (/^redirected/.test(i.error) ? REFRESH_MINUTES : 5) * 60e3));
       if (!todo.length) {
         break;
       }
-      todo.sort((a, b) => a.submittedAt - b.submittedAt);
+      todo.sort((a, b) => (queue === "auto_approved" ? (b.weight || 0) - (a.weight || 0) : a.submittedAt - b.submittedAt)); // the heaviest first in the auto approved queue, else the longest waiting
       await processItem(todo[0].slug);
     }
   } catch (e) {
@@ -434,8 +446,12 @@ async function work() {
 
 const DAY = 86400e3;
 /** Is the item long enough in the queue? Until the exact date is known from the review page, one day less is enough to have a look at it. */
-const eligible = (item) => daysIn(item) >= (item.exact === DATE_RULE ? minDays : Math.max(0, minDays - 1));
-const visible = (item) => item.inQueue && item.kind === queue && daysIn(item) >= minDays;
+const eligible = (item) => (byRisk(item) ? severe(item) : daysIn(item) >= (item.exact === DATE_RULE ? minDays : Math.max(0, minDays - 1)));
+const visible = (item) => item.inQueue && item.kind === queue && (byRisk(item) ? severe(item) : daysIn(item) >= minDays);
+/** The auto approved queue is grouped by severity, the others by days. */
+const byRisk = (item) => item.kind === "auto_approved";
+const severe = (item) => SEVERITIES.includes(item.severity) && SEVERITIES.indexOf(item.severity) <= SEVERITIES.indexOf(minSeverity);
+const groupOf = (item) => (byRisk(item) ? item.severity : daysIn(item));
 
 /** The days an item sits in the queue: whole 24 hours since its submission, rounded down (the way the queue page counts). */
 const daysIn = (item, now = Date.now()) => Math.max(0, Math.floor((now - item.submittedAt) / DAY));
@@ -466,7 +482,10 @@ async function buildInfo(item, files) {
     version: item.version,
     lastApprovedVersion: null,
     submitted: new Date(item.submittedAt).toISOString(),
-    daysInQueue: daysIn(item),
+    daysInQueue: byRisk(item) ? null : daysIn(item), // the auto approved queue has no waiting time
+    severity: item.severity || null, // auto approved queue: highest, high, medium or low (the colour of the weight on the queue page)
+    weight: item.weight ?? null,
+    lastReview: item.lastReview || null, // auto approved queue: when the add-on was last reviewed, as the queue page says ("2 years ago")
     notCollected: item.state === "own" ? item.error : null, // why nothing could be collected: the add-on belongs to the reviewer
     flags: item.flags || [], // the icons of the queue row, for example "Sources provided"
     requiresPayment: null,
@@ -479,9 +498,9 @@ async function buildInfo(item, files) {
   };
 }
 
-async function downloadGroup(days) {
+async function downloadGroup(group) {
   await queueReady;
-  const items = (await db.getAll("items")).filter((i) => visible(i) && daysIn(i) === days);
+  const items = (await db.getAll("items")).filter((i) => visible(i) && groupOf(i) === group);
   const entries = [];
   for (const item of items) {
     const dir = safe(decodeURIComponent(item.slug));
@@ -503,7 +522,7 @@ async function downloadGroup(days) {
   const pad = (n) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`; // local time, so every zip has its own name
   try {
-    await browser.downloads.download({ url, filename: `atn-review-${queue}-${stamp}-${days}-days.zip`, saveAs: true });
+    await browser.downloads.download({ url, filename: `atn-review-${queue}-${stamp}-${queue === "auto_approved" ? group : `${group}-days`}.zip`, saveAs: true });
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 60e3);
   }
@@ -519,13 +538,14 @@ async function overview() {
     now: Date.now(),
     queue,
     minDays,
+    minSeverity,
     lastRefresh: queue ? (await db.getMeta(`lastRefresh-${queue}`)) || null : null,
     pausedUntil: status.pausedUntil > Date.now() ? status.pausedUntil : null,
     refreshing: status.refreshing,
     working: status.working,
     current: status.current,
     error: status.lastError,
-    items: items.map((i) => ({ visible: visible(i), slug: i.slug, name: i.name, version: i.version, kind: i.kind, days: daysIn(i), submittedAt: i.submittedAt, state: i.state, done: i.done || 0, total: i.total || 0, error: i.error || "", flags: i.flags || [] }))
+    items: items.map((i) => ({ visible: visible(i), slug: i.slug, name: i.name, version: i.version, kind: i.kind, days: daysIn(i), group: groupOf(i), severity: i.severity || null, weight: i.weight ?? null, lastReview: i.lastReview || "", submittedAt: i.submittedAt, state: i.state, done: i.done || 0, total: i.total || 0, error: i.error || "", flags: i.flags || [] }))
   };
 }
 
@@ -537,9 +557,12 @@ function onMessage(msg) {
       refresh();
       return Promise.resolve({ ok: true });
     case "download":
-      return downloadGroup(Number(msg.days)).then((n) => ({ ok: true, files: n }), (e) => ({ ok: false, error: e.message }));
+      if (queue === "auto_approved" ? !SEVERITIES.includes(msg.group) : !Number.isInteger(msg.group)) {
+        return Promise.resolve({ ok: false, error: "unknown group" });
+      }
+      return downloadGroup(msg.group).then((n) => ({ ok: true, files: n }), (e) => ({ ok: false, error: e.message }));
     case "setQueue":
-      if (msg.queue !== "new" && msg.queue !== "updates") {
+      if (!Object.hasOwn(QUEUES, msg.queue)) {
         return Promise.resolve({ ok: false });
       }
       queue = msg.queue;
@@ -560,6 +583,16 @@ function onMessage(msg) {
         return { ok: true };
       });
     }
+    case "setMinSeverity":
+      if (!SEVERITIES.includes(msg.severity)) {
+        return Promise.resolve({ ok: false });
+      }
+      minSeverity = msg.severity;
+      return browser.storage.local.set({ collectorMinSeverity: minSeverity }).then(() => {
+        changed();
+        work();
+        return { ok: true };
+      });
     case "wipe":
       return db.wipe().then(() => { changed(); return { ok: true }; });
     default:

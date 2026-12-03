@@ -15,21 +15,33 @@ export function waitingMs(text) {
   return Number(m[1]) * unit;
 }
 
-/** One page of /reviewers/queue/new or /updates: { items: [{ type ("Extension" or "Theme"), slug, name, version, waitingMs, flags } (only the types Extension and Theme)], next } */
-export function parseQueue(html) {
+/** The severity levels of the auto approved queue, the most severe first (the class of the weight on the page is risk-<level>). */
+export const SEVERITIES = ["highest", "high", "medium", "low"];
+
+/**
+ * One page of /reviewers/queue/new or /updates: { items: [{ type ("Extension" or "Theme"), slug, name, version, waitingMs, flags } (only the types Extension and Theme)], next }
+ * The auto approved queue (kind "auto_approved") has no type and no waiting time: its items have severity, weight and lastReview ("2 years ago", "" if never) instead.
+ */
+export function parseQueue(html, kind = "new") {
   const doc = parseHtml(html);
   const items = [];
+  const risk = kind === "auto_approved";
+  const heads = [...doc.querySelectorAll("table#addon-queue thead th")].map((th) => clean(th));
+  const column = (name, fallback) => (heads.indexOf(name) === -1 ? fallback : heads.indexOf(name));
   for (const row of doc.querySelectorAll("table#addon-queue tbody > tr.addon-row")) {
     const link = [...row.querySelectorAll("a[href]")].find((a) => /\/reviewers\/review\/[^/]+\/?$/.test(a.getAttribute("href")));
     const em = link && link.querySelector("em");
     if (!link || !em) {
       continue;
     }
-    const text = clean(row.querySelectorAll(":scope > td")[2]); // "Extension", "Theme (Static)", "Dictionary", ...
-    const type = /Theme/i.test(text) ? "Theme" : /Extension/i.test(text) ? "Extension" : null;
+    const cells = row.querySelectorAll(":scope > td");
+    const text = clean(cells[2]); // "Extension", "Theme (Static)", "Dictionary", ...
+    const type = risk ? "Extension" : /Theme/i.test(text) ? "Theme" : /Extension/i.test(text) ? "Extension" : null;
     if (!type) {
       continue; // only extensions and themes are collected
     }
+    const weight = risk ? row.querySelector("span[class^='risk-']") : null;
+    const severity = weight ? weight.className.replace(/^risk-/, "") : null;
     const name = link.cloneNode(true);
     name.querySelector("em").remove();
     items.push({
@@ -37,7 +49,8 @@ export function parseQueue(html) {
       slug: lastSegment(link.getAttribute("href")),
       name: clean(name),
       version: clean(em),
-      waitingMs: waitingMs(clean(row.querySelectorAll(":scope > td")[3])),
+      waitingMs: risk ? null : waitingMs(clean(cells[3])),
+      ...(risk ? { severity: SEVERITIES.includes(severity) ? severity : null, weight: weight && /^\d+$/.test(clean(weight)) ? Number(clean(weight)) : null, lastReview: clean(cells[column("Last Review", 3)]) } : {}),
       flags: [...row.querySelectorAll("[title]")].map((e) => e.getAttribute("title")).filter((t) => t && !/^(WebExtension|Extension|Static Theme|Theme|Dictionary|Language Pack)$/i.test(t))
     });
   }
